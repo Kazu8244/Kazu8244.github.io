@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#101820">
-  <meta name="description" content="10分かけて、小さなブロックと頭の中をゆっくり整理するタイマー。">
+  <meta name="description" content="1〜10分で、小さなブロックと頭の中をゆっくり整理するタイマー。">
   <title>デフラグタイマー</title>
   <style>
     :root { color-scheme: dark; font-family: "Yu Gothic", "Hiragino Kaku Gothic ProN", sans-serif; background: #101820; color: #c5d4db; }
@@ -12,6 +12,9 @@
     body { margin: 0; min-width: 280px; }
     main { width: min(100%, 440px); min-height: 100svh; margin: auto; padding: max(30px, env(safe-area-inset-top)) 28px max(26px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; justify-content: center; }
     header { display: flex; align-items: center; gap: 12px; margin-bottom: 30px; }
+    header { flex-wrap:wrap; gap:8px; margin-bottom:16px }
+    #minutes { margin-left:auto; min-height:44px; font:inherit; font-size:16px; padding:0 8px; background:#182832; color:#d6edf0; border:1px solid #47616b; border-radius:6px }
+    #minutes:disabled { opacity:.62 }
     .mark { display: grid; grid-template-columns: repeat(3, 4px); gap: 3px; }
     .mark i { width: 4px; height: 4px; background: #85b7bf; }
     .mark i:nth-child(2), .mark i:nth-child(6) { opacity: .25; }
@@ -37,9 +40,10 @@
     <header>
       <span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
       <h1>デフラグタイマー</h1>
+      <select id="minutes" aria-label="タイマーの時間"><option value="1">1分</option><option value="2">2分</option><option value="3">3分</option><option value="4">4分</option><option value="5">5分</option><option value="6">6分</option><option value="7">7分</option><option value="8">8分</option><option value="9">9分</option><option value="10" selected>10分</option></select>
     </header>
     <div class="field">
-      <canvas id="blocks" role="img" aria-label="散らばった青いブロック。開始すると、10分かけて下から整列し、上に余白が広がります。"></canvas>
+      <canvas id="blocks" role="img" aria-label="散らばった青いブロック。開始すると、設定した時間をかけて下から整列し、上に余白が広がります。"></canvas>
       <div class="progress" aria-hidden="true"></div>
     </div>
     <div class="time" role="timer" aria-label="残り時間" aria-live="off">10:00</div>
@@ -53,8 +57,9 @@
   <script>
     (() => {
       'use strict';
-      const COLS = 24, ROWS = 32, COUNT = 288, DURATION = 10 * 60 * 1000;
-      const STEP = DURATION / COUNT, MOVE = 1400;
+      const COLS = 24, ROWS = 32, COUNT = 288;
+      const minutes = document.querySelector('#minutes');
+      let DURATION, STEP, MOVE;
       const COLORS = ['#9dc9d0', '#83b5c4', '#6c9fb7', '#5889a5', '#46738e', '#375b74'];
       const canvas = document.querySelector('#blocks');
       const ctx = canvas.getContext('2d');
@@ -73,6 +78,10 @@
 
       function initialize() {
         cancelAnimationFrame(frame);
+        minutes.disabled = false;
+        DURATION = Number(minutes.value) * 60000;
+        STEP = DURATION / COUNT;
+        MOVE = STEP * 0.672;
         running = false;
         elapsed = 0;
         completed = 0;
@@ -90,7 +99,7 @@
         });
         start.disabled = false;
         start.textContent = '開始';
-        status.textContent = 'ただ、眺める10分。';
+        status.textContent = `ただ、眺める${minutes.value}分。`;
         updateTime();
         draw();
       }
@@ -161,7 +170,7 @@
 
       function tick(timestamp) {
         if (!running) return;
-        // Wall time keeps the ten-minute duration correct after tab switching
+        // Wall time keeps the selected duration correct after tab switching
         // or device sleep. Rendering can pause without pausing the timer.
         elapsed = Math.min(DURATION, Math.max(elapsed, Date.now() - startedAt));
         if (timestamp - lastFrame >= 1000 / 30 || elapsed === DURATION) {
@@ -178,6 +187,7 @@
           running = false;
           moves = [];
           draw();
+          minutes.disabled = false;
           start.textContent = '完了';
           status.textContent = 'おつかれさまでした。';
           return;
@@ -188,12 +198,14 @@
       start.addEventListener('click', () => {
         if (running || elapsed === DURATION) return;
         running = true;
+        minutes.disabled = true;
         startedAt = Date.now();
         start.disabled = true;
         start.textContent = '整理中';
         status.textContent = 'ゆっくり、整っていく。';
         frame = requestAnimationFrame(tick);
       });
+      minutes.addEventListener('change', initialize);
       reset.addEventListener('click', initialize);
 
       function resize() {
