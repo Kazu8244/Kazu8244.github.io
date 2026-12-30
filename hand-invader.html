@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HAND INVADER | BlueCave</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#080f1e;color:#ecf6ff;font:15px system-ui,sans-serif}main{width:min(94%,800px,100svh);margin:2vh auto}header,nav{display:flex;align-items:center;justify-content:space-between;gap:6px}a,b{color:#65e4ff;text-decoration:none}h1{letter-spacing:.04em;font:bold clamp(19px,5vw,32px) monospace}canvas{width:100%;display:block;background:radial-gradient(ellipse at bottom,#112950,#020714 80%);border:1px solid #304a71;border-radius:14px;touch-action:none;cursor:crosshair}button{font:bold 14px system-ui;border:1px solid #436088;background:#182943;color:white;padding:12px 4px;border-radius:10px;flex:1;cursor:pointer}button:first-child{background:#66e3fb;color:#061625}nav{margin-top:12px}p{line-height:1.7;color:#c1d4ed}small{color:#95aecf}video{width:22%;float:right;transform:scaleX(-1);border-radius:10px;margin:6px}#msg{color:#70effa}button:disabled{opacity:.6}
+</style>
+<main><header><a href="works.html">← BlueCave</a><h1>HAND INVADER</h1></header>
+<canvas width="800" height="600" aria-label="赤い敵を3回撃とう"></canvas>
+<nav><button id="play">スタート</button><button id="cam">カメラ操作</button><button id="sound">音 ON</button></nav>
+<video muted playsinline hidden></video><p id="msg" role="status">赤い敵が下まで来る前に3回撃とう！</p>
+<p><b>タッチ</b>　画面を左右になぞって移動。押している間は連射。<br><b>PC</b>　← → で移動、スペースで発射。Rで再挑戦。<br><b>カメラ</b>　手を左右に動かし、人差し指を立てて連射。</p>
+<small>カメラは任意です。手の認識用に外部からMediaPipeとモデルを読み込みます。映像は端末内で処理し、保存・送信しません。</small></main>
+<script>
+const $=s=>document.querySelector(s),c=$('canvas'),g=c.getContext('2d'),play=$('#play'),cam=$('#cam'),sound=$('#sound'),msg=$('#msg'),v=$('video')
+let x,y,d,p,shots,delay,cool,score,mode='READY',last=0,keys={},touch=null,hand=null,fire=false,ac,aud=true,model,stream,stamp=0,point=0
+function reset(){x=200;y=120;d=1;p=400;shots=[];score=delay=cool=0}
+reset()
+function audio(){try{ac??=new AudioContext();ac.resume()}catch{}}
+function beep(hit){if(!aud||!ac)return;let o=ac.createOscillator(),a=ac.createGain(),t=ac.currentTime;o.type='square';o.frequency.value=hit?260:890;o.frequency.exponentialRampToValueAtTime(hit?1050:120,t+.11);a.gain.value=.044;a.gain.exponentialRampToValueAtTime(.001,t+.14);o.connect(a);a.connect(ac.destination);o.start();o.stop(t+.15)}
+function toggle(){audio();if(mode===''){mode='PAUSE';play.textContent='再開'}else{if(mode!=='PAUSE')reset();mode='';play.textContent='一時停止'}}
+play.onclick=toggle
+sound.onclick=()=>{audio();aud=!aud;sound.textContent=aud?'音 ON':'音 OFF';beep(true)}
+function drag(e){let r=c.getBoundingClientRect();touch=(e.clientX-r.left)*800/r.width}
+c.onpointerdown=e=>{if(e.isPrimary){c.setPointerCapture(e.pointerId);if(mode)toggle();drag(e)}}
+c.onpointermove=e=>{if(e.isPrimary&&touch!=null)drag(e)}
+c.onlostpointercapture=c.onpointercancel=c.onpointerup=e=>{if(e.isPrimary)touch=null}
+window.onkeydown=e=>{if(!['ArrowLeft','ArrowRight','Space','KeyR'].includes(e.code))return;e.preventDefault();if(!e.repeat){if(e.code==='KeyR'){mode='READY';toggle()}else if(mode)toggle();keys[e.code]=1}}
+window.onkeyup=e=>delete keys[e.code]
+function stop(){stream?.getTracks().forEach(t=>t.stop());stream=null;v.srcObject=null;v.hidden=true;hand=null;fire=false;point=0;cam.textContent='カメラ操作';msg.textContent='タッチ・キーで遊べます'}
+document.onvisibilitychange=()=>{if(document.hidden){keys={};touch=null;if(!mode)toggle();stop()}}
+window.onpagehide=stop
+cam.onclick=async()=>{if(stream)return stop();audio();cam.disabled=true;msg.textContent='手の認識を準備中…'
+try{
+const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14'
+if(!model){let {FilesetResolver,HandLandmarker}=await import(base+'/vision_bundle.mjs')
+model=await HandLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(base+'/wasm'),{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},runningMode:'VIDEO',numHands:1})}
+if(document.hidden)return stop()
+stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:480},audio:false})
+if(document.hidden)return stop()
+v.srcObject=stream;v.hidden=false;v.muted=true;await v.play();cam.textContent='カメラ停止';msg.textContent='手を映してスタート'
+}catch{stop();msg.textContent='カメラを利用できません。タッチ・キーで遊べます'}finally{cam.disabled=false}}
+function track(t){if(!stream||v.readyState<2||t-stamp<55)return;stamp=t
+try{let h=model.detectForVideo(v,t).landmarks[0];hand=h?(1-h[9].x)*800:null
+point=h&&h[8].y<h[6].y&&h[12].y>h[10].y?(point||t):0;fire=!!point&&t-point>=100
+let label=!h?'手を映してください':fire?'認識中 ・ 連射！':'認識中 ・ 人差し指を立てて発射'
+if(msg.textContent!==label)msg.textContent=label
+}catch{stop()}}
+function step(dt){
+let dir=(keys.ArrowRight||0)-(keys.ArrowLeft||0),goal=touch??hand
+if(dir)p+=dir*600*dt;else if(goal!=null)p+=(goal-p)*(1-.75**(60*dt))
+p=Math.min(770,Math.max(30,p));cool-=dt
+if(delay>0){delay-=dt;if(delay<=0){x=200;y=120;d=1}return}
+if((keys.Space||touch!=null||fire)&&cool<=0){shots.push([p,530]);cool=.35;beep(false)}
+x+=d*(180+15*score)*dt
+if(x>=760||x<=0){d*=-1;x=Math.min(760,Math.max(0,x));y+=28}
+for(let b of shots){let old=b[1];b[1]-=1080*dt
+if(b[0]>=x-2&&b[0]<=x+42&&old+10>=y&&b[1]<=y+20){score++;delay=.75;shots=[];beep(true);if(score===3)mode='GAME CLEAR';break}}
+shots=shots.filter(b=>b[1]>-10)
+if(delay<=0&&y>=520)mode='GAME OVER'
+if(mode)play.textContent='もう一度'
+}
+function rect(x,y,w,h,color){g.fillStyle=g.shadowColor=color;g.fillRect(x,y,w,h)}
+function label(s,y,size,color){g.textAlign='center';g.fillStyle=color;g.font='bold '+size+'px monospace';g.fillText(s,400,y)}
+function frame(t){let dt=Math.min(.05,(t-last)/1000);last=t;track(t);if(!mode)step(dt)
+g.clearRect(0,0,800,600);for(let i=1;i<112;i++)rect(i*127%800,i*i*53%600,2,2,'#496788')
+label('SCORE   '+score+' / 3',53,29,'#ffe179')
+g.shadowBlur=16
+if(delay<=0){rect(x,y,40,20,'#ff435c');g.shadowBlur=0;rect(x+7,y+7,26,5,'#64072a')}else if(!mode)label('+1',260,60,'#ffcf55')
+g.shadowBlur=14;rect(p-30,540,60,20,'#168aff');rect(p-6,532,12,13,'#69efff')
+for(let b of shots)rect(b[0]-2,b[1],5,14,'#fff')
+g.shadowBlur=0;if(mode){rect(0,215,800,162,'#061021ef');label(mode,290,64,'#67edff');label(mode==='PAUSE'?'TAP TO RESUME':'TAP TO PLAY',346,28,'white')}
+requestAnimationFrame(frame)}
+requestAnimationFrame(frame)
+</script></html>
