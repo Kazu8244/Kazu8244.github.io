@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101820">
+  <meta name="description" content="10分かけて、小さなブロックと頭の中をゆっくり整理するタイマー。">
+  <title>デフラグタイマー</title>
+  <style>
+    :root { color-scheme: dark; font-family: "Yu Gothic", "Hiragino Kaku Gothic ProN", sans-serif; background: #101820; color: #c5d4db; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 280px; }
+    main { width: min(100%, 440px); min-height: 100svh; margin: auto; padding: max(30px, env(safe-area-inset-top)) 28px max(26px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; justify-content: center; }
+    header { display: flex; align-items: center; gap: 12px; margin-bottom: 30px; }
+    .mark { display: grid; grid-template-columns: repeat(3, 4px); gap: 3px; }
+    .mark i { width: 4px; height: 4px; background: #85b7bf; }
+    .mark i:nth-child(2), .mark i:nth-child(6) { opacity: .25; }
+    h1 { margin: 0; font-size: 14px; font-weight: 500; letter-spacing: .13em; }
+    .field { position: relative; width: 100%; margin: 0 auto; }
+    canvas { display: block; width: 100%; aspect-ratio: 24 / 32; }
+    .field::after { content: ""; display: block; height: 1px; margin-top: 20px; background: #25323b; }
+    .progress { position: absolute; bottom: 0; left: 0; height: 1px; width: 100%; background: #8dbdc3; transform: scaleX(0); transform-origin: left; }
+    .time { margin: 24px 0 26px; text-align: center; font: 300 40px/1.2 ui-monospace, "Cascadia Code", Consolas, monospace; font-variant-numeric: tabular-nums; letter-spacing: .06em; color: #c5d4db; }
+    .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    button { min-height: 48px; border: 1px solid #354852; border-radius: 4px; background: transparent; color: #a8bdc6; font: inherit; font-size: 14px; letter-spacing: .12em; cursor: pointer; touch-action: manipulation; transition: background .2s, color .2s; }
+    #start { background: #a7ccd0; border-color: #a7ccd0; color: #15292f; }
+    #start:disabled { background: #1d303b; border-color: #304752; color: #8eacb8; cursor: default; }
+    button:focus-visible { outline: 2px solid #d9f1f2; outline-offset: 5px; }
+    @media (hover: hover) { button:not(:disabled):hover { background: #253a46; color: #d8ebee; } #start:not(:disabled):hover { background: #c0dfe2; color: #15292f; } }
+    .status { min-height: 20px; margin: 18px 0 0; text-align: center; font-size: 12px; line-height: 1.6; letter-spacing: .08em; color: #8ba0ad; }
+    @media (max-height: 780px) { main { padding-top: max(22px, env(safe-area-inset-top)); padding-bottom: max(18px, env(safe-area-inset-bottom)); } header { margin-bottom: 22px; } .field { width: min(100%, max(180px, calc((100svh - 270px) * .75))); } .time { margin: 20px 0; font-size: 36px; } }
+    @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      <h1>デフラグタイマー</h1>
+    </header>
+    <div class="field">
+      <canvas id="blocks" role="img" aria-label="散らばった青いブロック。開始すると、10分かけて下から整列し、上に余白が広がります。"></canvas>
+      <div class="progress" aria-hidden="true"></div>
+    </div>
+    <div class="time" role="timer" aria-label="残り時間" aria-live="off">10:00</div>
+    <div class="controls">
+      <button id="start" type="button">開始</button>
+      <button id="reset" type="button">リセット</button>
+    </div>
+    <p class="status" role="status">ただ、眺める10分。</p>
+    <a href="works.html#defrag" style="color:#9dc9d0;align-self:center;padding:14px 8px;font-size:14px">← BlueCave の作品一覧へ</a>
+  </main>
+  <script>
+    (() => {
+      'use strict';
+      const COLS = 24, ROWS = 32, COUNT = 288, DURATION = 10 * 60 * 1000;
+      const STEP = DURATION / COUNT, MOVE = 1400;
+      const COLORS = ['#9dc9d0', '#83b5c4', '#6c9fb7', '#5889a5', '#46738e', '#375b74'];
+      const canvas = document.querySelector('#blocks');
+      const ctx = canvas.getContext('2d');
+      const clock = document.querySelector('.time');
+      const progress = document.querySelector('.progress');
+      const start = document.querySelector('#start');
+      const reset = document.querySelector('#reset');
+      const status = document.querySelector('.status');
+      const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+      let blocks, occupied, moves, completed, running = false, startedAt = 0;
+      let elapsed = 0, frame = 0, lastFrame = -Infinity, width = 0, height = 0;
+
+      const targetFor = i => (ROWS - 1 - Math.floor(i / COLS)) * COLS + i % COLS;
+      const point = slot => ({ x: slot % COLS, y: Math.floor(slot / COLS) });
+      const ease = t => t * t * (3 - 2 * t);
+
+      function initialize() {
+        cancelAnimationFrame(frame);
+        running = false;
+        elapsed = 0;
+        completed = 0;
+        lastFrame = -Infinity;
+        moves = [];
+        occupied = Array(COLS * ROWS).fill(-1);
+        const slots = Array.from({ length: COLS * ROWS }, (_, i) => i);
+        for (let i = slots.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [slots[i], slots[j]] = [slots[j], slots[i]];
+        }
+        blocks = slots.slice(0, COUNT).map((slot, id) => {
+          occupied[slot] = id;
+          return { slot, color: COLORS[Math.floor(id / (COUNT / COLORS.length))] };
+        });
+        start.disabled = false;
+        start.textContent = '開始';
+        status.textContent = 'ただ、眺める10分。';
+        updateTime();
+        draw();
+      }
+
+      // Fill each row from the bottom. A displaced block takes the source's
+      // empty cell, preserving every block and every already sorted position.
+      function settle(id, at) {
+        const from = blocks[id].slot;
+        const to = targetFor(id);
+        moves = [];
+        if (from === to) return;
+        const displaced = occupied[to];
+        if (displaced !== -1) {
+          blocks[displaced].slot = from;
+          moves.push({ id: displaced, from: to, to: from, at });
+        }
+        occupied[from] = displaced;
+        occupied[to] = id;
+        blocks[id].slot = to;
+        moves.push({ id, from, to, at });
+      }
+
+      function updateTime() {
+        const seconds = Math.ceil((DURATION - elapsed) / 1000);
+        const text = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+        if (clock.textContent !== text) clock.textContent = text;
+        progress.style.transform = `scaleX(${elapsed / DURATION})`;
+      }
+
+      function paintBlock(block, x, y, glow = 0) {
+        const cell = width / COLS;
+        const size = cell * .66;
+        ctx.fillStyle = block.color;
+        ctx.shadowColor = '#a9dfe6';
+        ctx.shadowBlur = glow * cell * .7;
+        ctx.fillRect(x * cell + (cell - size) / 2, y * cell + (cell - size) / 2, size, size);
+        ctx.shadowBlur = 0;
+      }
+
+      function draw() {
+        if (!width || !blocks) return;
+        ctx.clearRect(0, 0, width, height);
+        const cell = width / COLS;
+        // The empty grid recedes as the blocks settle, leaving quiet space.
+        ctx.fillStyle = `rgba(100, 135, 156, ${.07 * (1 - elapsed / DURATION)})`;
+        for (let slot = 0; slot < COLS * ROWS; slot++) {
+          const p = point(slot);
+          ctx.fillRect((p.x + .17) * cell, (p.y + .17) * cell, cell * .66, cell * .66);
+        }
+        const active = reducedMotion.matches ? [] : moves.filter(move => elapsed - move.at < MOVE);
+        const movingIds = new Set(active.map(move => move.id));
+        blocks.forEach((block, id) => {
+          if (!movingIds.has(id)) {
+            const p = point(block.slot);
+            paintBlock(block, p.x, p.y);
+          }
+        });
+        active.forEach(move => {
+          const a = point(move.from), b = point(move.to);
+          const t = ease(Math.max(0, Math.min(1, (elapsed - move.at) / MOVE)));
+          // Travel along the grid, with soft acceleration and deceleration.
+          const horizontal = ease(Math.min(1, t * 2));
+          const vertical = ease(Math.max(0, t * 2 - 1));
+          paintBlock(blocks[move.id], a.x + (b.x - a.x) * horizontal,
+            a.y + (b.y - a.y) * vertical, Math.sin(t * Math.PI) * .45);
+        });
+      }
+
+      function tick(timestamp) {
+        if (!running) return;
+        // Wall time keeps the ten-minute duration correct after tab switching
+        // or device sleep. Rendering can pause without pausing the timer.
+        elapsed = Math.min(DURATION, Math.max(elapsed, Date.now() - startedAt));
+        if (timestamp - lastFrame >= 1000 / 30 || elapsed === DURATION) {
+          const desired = Math.min(COUNT, Math.floor(elapsed / STEP) + 1);
+          while (completed < desired) {
+            settle(completed, completed * STEP);
+            completed++;
+          }
+          updateTime();
+          draw();
+          lastFrame = timestamp;
+        }
+        if (elapsed === DURATION) {
+          running = false;
+          moves = [];
+          draw();
+          start.textContent = '完了';
+          status.textContent = 'おつかれさまでした。';
+          return;
+        }
+        frame = requestAnimationFrame(tick);
+      }
+
+      start.addEventListener('click', () => {
+        if (running || elapsed === DURATION) return;
+        running = true;
+        startedAt = Date.now();
+        start.disabled = true;
+        start.textContent = '整理中';
+        status.textContent = 'ゆっくり、整っていく。';
+        frame = requestAnimationFrame(tick);
+      });
+      reset.addEventListener('click', initialize);
+
+      function resize() {
+        const bounds = canvas.getBoundingClientRect();
+        const ratio = Math.min(window.devicePixelRatio || 1, 3);
+        width = bounds.width;
+        height = bounds.height;
+        canvas.width = Math.round(width * ratio);
+        canvas.height = Math.round(height * ratio);
+        ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+        draw();
+      }
+      new ResizeObserver(resize).observe(canvas);
+      reducedMotion.addEventListener('change', draw);
+      initialize();
+      resize();
+    })();
+  </script>
+</body>
+</html>
